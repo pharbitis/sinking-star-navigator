@@ -1,0 +1,141 @@
+import { describe, it, expect } from 'vitest';
+import {
+    classifyLevelStatus,
+    filterAndSortPlayableLevels,
+    isLevelVisibleOnMap,
+    type NavLevel,
+} from '../src/nav/nav-model.ts';
+import { computeRelativeDirection } from '../src/nav/direction.ts';
+
+function makeLevel(overrides: Partial<NavLevel> = {}): NavLevel {
+    const rel = computeRelativeDirection([0, 0], [10, 0], [190, 156]);
+    return {
+        index: 0,
+        id: 'mirror_1',
+        displayName: '光随镜转 · 谜题 #1',
+        rawName: 'mirror_1',
+        areaName: '光随镜转',
+        areaRevealed: true,
+        layer: 'ground',
+        worldPos: [10, 0, 0],
+        mapPos: [34.5, 153.5],
+        status: 'playable_new',
+        isPartial: false,
+        isTower: false,
+        fogged: false,
+        visibleOnMap: true,
+        relative: rel,
+        sameLayerAsHero: true,
+        directionHint: '正东方 · 约 10 格',
+        ...overrides,
+    };
+}
+
+describe('nav-model', () => {
+    it('classifies engine LevelState into 4 navigation statuses', () => {
+        expect(classifyLevelStatus('unlocked')).toBe('playable_new');
+        expect(classifyLevelStatus('visited')).toBe('playable_visited');
+        expect(classifyLevelStatus('partial')).toBe('playable_visited');
+        expect(classifyLevelStatus('solved')).toBe('solved');
+        expect(classifyLevelStatus('blocked')).toBe('locked');
+        expect(classifyLevelStatus('locked')).toBe('locked');
+    });
+
+    it('enforces spoiler visibility rules on map markers', () => {
+        // strict: fogged levels hidden (unless solved), locked levels hidden
+        expect(isLevelVisibleOnMap('playable_new', false, 'strict')).toBe(true);
+        expect(isLevelVisibleOnMap('playable_new', true, 'strict')).toBe(false);
+        expect(isLevelVisibleOnMap('solved', true, 'strict')).toBe(true);
+        expect(isLevelVisibleOnMap('locked', false, 'strict')).toBe(false);
+
+        // map_revealed: shows unlocked/playable/solved even if fogged, still hides locked
+        expect(isLevelVisibleOnMap('playable_new', true, 'map_revealed')).toBe(true);
+        expect(isLevelVisibleOnMap('locked', false, 'map_revealed')).toBe(false);
+
+        // full: everything visible
+        expect(isLevelVisibleOnMap('locked', true, 'full')).toBe(true);
+    });
+
+    it('never leaks fogged levels or fogged area names in strict mode search', () => {
+        const visible = makeLevel({ index: 1, areaName: '飞石成径', fogged: false, status: 'playable_new' });
+        const hiddenFog = makeLevel({ index: 2, areaName: '隐藏星域', fogged: true, status: 'playable_new' });
+        const solvedLevel = makeLevel({ index: 3, areaName: '飞石成径', fogged: false, status: 'solved' });
+
+        const list = filterAndSortPlayableLevels([visible, hiddenFog, solvedLevel], {
+            spoilerMode: 'strict',
+            statusFilter: 'playable_all',
+            layerScope: 'all',
+            activeLayer: 'ground',
+            sortMode: 'nearest',
+            query: '隐藏',
+        });
+        expect(list).toHaveLength(0);
+
+        const listAll = filterAndSortPlayableLevels([visible, hiddenFog, solvedLevel], {
+            spoilerMode: 'strict',
+            statusFilter: 'playable_all',
+            layerScope: 'all',
+            activeLayer: 'ground',
+            sortMode: 'nearest',
+            query: '',
+        });
+        expect(listAll.map((l) => l.index)).toEqual([1]);
+    });
+
+    it('sorts nearest with same-layer prioritized over cross-layer', () => {
+        const skyClose = makeLevel({
+            index: 1,
+            layer: 'sky',
+            sameLayerAsHero: false,
+            relative: computeRelativeDirection([0, 0], [2, 0], [190, 156]),
+        });
+        const groundFar = makeLevel({
+            index: 2,
+            layer: 'ground',
+            sameLayerAsHero: true,
+            relative: computeRelativeDirection([0, 0], [40, 0], [190, 156]),
+        });
+        const groundClose = makeLevel({
+            index: 3,
+            layer: 'ground',
+            sameLayerAsHero: true,
+            relative: computeRelativeDirection([0, 0], [8, 0], [190, 156]),
+        });
+
+        const sorted = filterAndSortPlayableLevels([skyClose, groundFar, groundClose], {
+            spoilerMode: 'strict',
+            statusFilter: 'playable_all',
+            layerScope: 'all',
+            activeLayer: 'ground',
+            sortMode: 'nearest',
+            query: '',
+        });
+        expect(sorted.map((l) => l.index)).toEqual([3, 2, 1]);
+    });
+
+    it('filters by playable status subtype and active layer scope', () => {
+        const newGround = makeLevel({ index: 1, status: 'playable_new', layer: 'ground' });
+        const visitedGround = makeLevel({ index: 2, status: 'playable_visited', layer: 'ground' });
+        const newSky = makeLevel({ index: 3, status: 'playable_new', layer: 'sky' });
+
+        const onlyNewCurrent = filterAndSortPlayableLevels([newGround, visitedGround, newSky], {
+            spoilerMode: 'strict',
+            statusFilter: 'playable_new',
+            layerScope: 'current',
+            activeLayer: 'ground',
+            sortMode: 'nearest',
+            query: '',
+        });
+        expect(onlyNewCurrent.map((l) => l.index)).toEqual([1]);
+
+        const onlyVisited = filterAndSortPlayableLevels([newGround, visitedGround, newSky], {
+            spoilerMode: 'strict',
+            statusFilter: 'playable_visited',
+            layerScope: 'all',
+            activeLayer: 'ground',
+            sortMode: 'nearest',
+            query: '',
+        });
+        expect(onlyVisited.map((l) => l.index)).toEqual([2]);
+    });
+});

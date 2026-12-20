@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/*.json
+!data/schema.json
+data/level_entities/
+*.log
+.DS_Store
