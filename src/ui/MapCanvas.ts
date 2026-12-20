@@ -479,7 +479,7 @@ export class MapCanvas {
         ctx.rect(ox, oy, mw * scale, mh * scale);
         ctx.clip();
 
-        ctx.fillStyle = 'rgba(8, 12, 22, 0.87)';
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.96)';
         for (const [wx, wy, rw, rh] of rects) {
             const baseLeft = wx - cornerX;
             const baseTop = mh - (wy + rh - cornerY);

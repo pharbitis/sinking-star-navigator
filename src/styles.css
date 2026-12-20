@@ -346,8 +346,8 @@ body,
 
 .map-legend {
     position: absolute;
-    right: 14px;
-    bottom: 14px;
+    left: 14px;
+    top: 14px;
     display: flex;
     align-items: center;
     gap: 12px;
