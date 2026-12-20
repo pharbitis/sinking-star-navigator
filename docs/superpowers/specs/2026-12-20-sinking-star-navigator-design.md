@@ -1,7 +1,7 @@
 # 《沉星之序》可打关卡实时定位导航器 — 设计文档
 
 **日期**: 2026-12-20  
-**项目目录**: `e:\geminiProject\sinking-star-navigator`  
+**项目名称**: `sinking-star-navigator`  
 **目标游戏**: 《沉星之序》（*Order of the Sinking Star*）
 
 ---
@@ -65,7 +65,7 @@
 
 ### 3.1 离线游戏数据提取层（`scripts/`）
 
-- 自动定位本地游戏目录：按 `--game DIR` → `$SOKO_GAME` → Steam 注册表与 `libraryfolders.vdf` 顺序查找（本机已验证位于 `F:\SteamLibrary\steamapps\common\Order of the Sinking Star`）。
+- 自动定位本地游戏目录：按 `--game DIR` → `$SOKO_GAME` → Steam 注册表与 `libraryfolders.vdf` 顺序查找（如 `<SteamLibrary>\steamapps\common\Order of the Sinking Star`）。
 - 执行 `npm run data` 依次生成：
   - `data/levels.json`
   - `data/level_areas.json`（使用官方 `s-cn.localization` 生成中文区域名，如「交汇之地」「飞石成径」「光随镜转」等，缺省时回退 `en.localization`）
@@ -167,7 +167,7 @@
    - `server.test.ts`：验证存档槽位扫描、排序、防抖通知与缺失 `overworld.history` 时的 404 降级。
 2. **本机真实环境端到端验证**
    - 针对本机游戏目录执行 `npm run data`，校验 `data/level_areas.json` 中官方简中区域名提取完整。
-   - 接入本机真实存档 `C:\Users\Alyui\Saved Games\Order of the Sinking Star\默认`，启动本地服务后实测：
+   - 接入本机真实存档 `%USERPROFILE%\Saved Games\Order of the Sinking Star\默认`，启动本地服务后实测：
      - 正确识别玩家当前所在层、坐标与中文区域；
      - 列出当前可打未通关关卡，并在三层底图上正确叠加迷雾与标记；
      - 点击关卡后平滑居中并正确绘出环绕最短方位连线；

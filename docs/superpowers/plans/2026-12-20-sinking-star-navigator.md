@@ -141,7 +141,7 @@
 ### Task 6: End-to-End Verification Against Local Real Save
 
 - [ ] **Step 1: Run full unit test suite (`npm test`) and verify all pass**
-- [ ] **Step 2: Start local server (`npm start` / production preview) and test live API against `C:\Users\Alyui\Saved Games\Order of the Sinking Star\默认`**
+- [ ] **Step 2: Start local server (`npm start` / production preview) and test live API against `%USERPROFILE%\Saved Games\Order of the Sinking Star\默认`**
   Verify `/api/saves`, `/api/saves/%E9%BB%98%E8%AE%A4/status`, `/api/saves/%E9%BB%98%E8%AE%A4/history`, and computed navigation summary (hero coordinates, Chinese area name, playable counts per layer, sample nearest playable levels with bearings).
 - [ ] **Step 3: Launch built app in browser / verify zero console errors, visual map + fog + markers + Chinese sidebar + live SSE connection**
 - [ ] **Step 4: Clean up any temporary scratch files and confirm `git status` is clean**
