@@ -17,6 +17,13 @@
 
 ## 快速开始
 
+### 方式一：下载 Release 便携包（推荐）
+
+1. 前往 [Releases](https://github.com/pharbitis/sinking-star-navigator/releases/latest) 下载 `sinking-star-navigator-v*-win-portable.zip` 并解压到任意目录。
+2. 确保本机已安装 Node.js v22.6+，直接双击 `start.bat` 即可启动并自动打开浏览器（无需 `npm install`）。
+
+### 方式二：从源码运行（支持游戏更新后自行重新提取数据）
+
 ```bash
 # 1. 安装依赖
 npm install
