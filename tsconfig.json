@@ -7,7 +7,7 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "resolveJsonModule": true,
+    "resolveJsonModule": false,
     "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "esModuleInterop": true,
