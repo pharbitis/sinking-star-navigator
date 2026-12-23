@@ -3,6 +3,7 @@ import {
     classifyLevelStatus,
     filterAndSortPlayableLevels,
     isLevelVisibleOnMap,
+    resolveOverworldLayer,
     type NavLevel,
 } from '../src/nav/nav-model.ts';
 import { computeRelativeDirection } from '../src/nav/direction.ts';
@@ -137,5 +138,14 @@ describe('nav-model', () => {
             query: '',
         });
         expect(onlyVisited.map((l) => l.index)).toEqual([2]);
+    });
+
+    it('maps only overworld layers 0..2 and excludes fast-travel map rooms (layers 3..5)', () => {
+        expect(resolveOverworldLayer(0)).toBe('ground');
+        expect(resolveOverworldLayer(1)).toBe('underworld');
+        expect(resolveOverworldLayer(2)).toBe('sky');
+        expect(resolveOverworldLayer(3)).toBeNull();
+        expect(resolveOverworldLayer(4)).toBeNull();
+        expect(resolveOverworldLayer(5)).toBeNull();
     });
 });

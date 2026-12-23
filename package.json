@@ -1,6 +1,6 @@
 {
   "name": "sinking-star-navigator",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "《沉星之序》可打关卡实时定位导航器（本地自动监听存档、三层防剧透大地图、中文区域与方位指引）",
   "type": "module",

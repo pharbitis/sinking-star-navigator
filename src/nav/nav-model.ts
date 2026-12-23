@@ -108,6 +108,16 @@ function normalizeLayer(key: string): LayerKey {
     return 'ground';
 }
 
+/**
+ * Maps a game ground-layer index (0=ground, 1=underworld, 2=sky) to an overworld LayerKey.
+ * Returns null for fast-travel map rooms (layers 3, 4, 5 at z >= 75.157).
+ */
+export function resolveOverworldLayer(layerIndex: number): LayerKey | null {
+    const key = FOG_LAYER_KEYS[layerIndex];
+    if (key === 'ground' || key === 'sky' || key === 'underworld') return key;
+    return null;
+}
+
 function resolveHeroLayer(z: number): { layer: LayerKey; inFastTravelRoom: boolean } {
     const layers = PROG.map.layers;
     // Fast travel map rooms sit above sky z >= 75.157
@@ -275,19 +285,21 @@ export function buildNavSnapshot(
     const currentLevelName =
         currentLevelIndex !== null ? levels[currentLevelIndex].displayName : status.currentLevel !== 'overworld' ? status.currentLevel : null;
 
-    // Teleporters (active pads only, helpful landmarks for fast travel)
-    const teleporters: NavTeleporter[] = (PROG.teleporters || []).map((pad, index) => {
-        const layerKey = normalizeLayer(FOG_LAYER_KEYS[pad.l] ?? mapLayerOf(pad.p[2]));
+    // Teleporters on the 3 overworld layers only (exclude fast-travel map rooms at layer >= 3)
+    const teleporters: NavTeleporter[] = [];
+    (PROG.teleporters || []).forEach((pad, index) => {
+        const layerKey = resolveOverworldLayer(pad.l);
+        if (!layerKey) return;
         const padFogged = fogData ? fog.at(layerKey, pad.p[0], pad.p[1], pad.p[2]) : false;
         const tState = progress.tst[index];
         const active = Boolean(tState && tState.en && tState.disc);
-        return {
+        teleporters.push({
             index,
             layer: layerKey,
             mapPos: mapXY(pad.p[0], pad.p[1]),
             active,
             fogged: padFogged,
-        };
+        });
     });
 
     const fogRectsByLayer: Record<LayerKey, FogRect[]> = {
