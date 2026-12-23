@@ -39,6 +39,7 @@ export class MapCanvas {
     private hoveredLevelIndex: number | null = null;
     private showSolved = true;
     private showTeleporters = true;
+    private teleporterBurstStart = 0;
 
     private camera: Camera = { cx: 95, cy: 78, scale: 5 };
     private targetCamera: Camera | null = null;
@@ -133,7 +134,11 @@ export class MapCanvas {
     }
 
     public setShowTeleporters(show: boolean) {
+        const turningOn = show && !this.showTeleporters;
         this.showTeleporters = show;
+        if (turningOn) {
+            this.teleporterBurstStart = performance.now();
+        }
     }
 
     public focusOnHero(animate = true) {
@@ -402,23 +407,20 @@ export class MapCanvas {
         }
         ctx.restore();
 
-        // 3. Active teleporter landmarks
+        // 3. Active teleporter landmarks (animated astral beacons)
         if (this.showTeleporters) {
+            const burstElapsed = now - this.teleporterBurstStart;
+            const burstProgress =
+                this.teleporterBurstStart > 0 && burstElapsed >= 0 && burstElapsed < 1100
+                    ? burstElapsed / 1100
+                    : null;
+
             for (const pad of this.snapshot.teleporters) {
                 if (pad.layer !== this.activeLayer || !pad.active) continue;
                 if (this.spoilerMode === 'strict' && pad.fogged) continue;
                 const [px, py] = this.mapToScreen(pad.mapPos[0], pad.mapPos[1]);
-                if (px < -12 || py < -12 || px > w + 12 || py > h + 12) continue;
-                ctx.save();
-                ctx.translate(px, py);
-                ctx.rotate(Math.PI / 4);
-                ctx.fillStyle = 'rgba(167, 139, 250, 0.72)';
-                ctx.strokeStyle = 'rgba(233, 213, 255, 0.9)';
-                ctx.lineWidth = 1;
-                const s = Math.max(2.5, Math.min(4.5, this.camera.scale * 0.42));
-                ctx.fillRect(-s, -s, s * 2, s * 2);
-                ctx.strokeRect(-s, -s, s * 2, s * 2);
-                ctx.restore();
+                if (px < -32 || py < -32 || px > w + 32 || py > h + 32) continue;
+                this.drawTeleporterMarker(ctx, px, py, now, pad.index, burstProgress);
             }
         }
 
@@ -457,6 +459,88 @@ export class MapCanvas {
 
         // 7. Compass rose in top-right corner of map
         this.drawCompassRose(ctx, w - 36, 40);
+    }
+
+    private drawTeleporterMarker(
+        ctx: CanvasRenderingContext2D,
+        x: number,
+        y: number,
+        now: number,
+        padIndex: number,
+        burstProgress: number | null,
+    ) {
+        const scaleBoost = Math.max(0.9, Math.min(1.35, this.camera.scale / 7));
+        const breathe = 0.5 + 0.5 * Math.sin(now / 420 + (padIndex % 5) * 0.7);
+        const ripple = ((now / 1600) + (padIndex % 7) * 0.14) % 1;
+        const coreR = 5.2 * scaleBoost;
+
+        ctx.save();
+        ctx.translate(x, y);
+
+        // 1. Soft radial glow backdrop for strong terrain contrast
+        const auraR = (12 + breathe * 3.5) * scaleBoost;
+        const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, auraR);
+        grad.addColorStop(0, `rgba(192, 132, 252, ${0.52 + breathe * 0.16})`);
+        grad.addColorStop(0.55, `rgba(168, 85, 247, ${0.22 + breathe * 0.08})`);
+        grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Continuous expanding diamond ripple ring
+        const rippleSize = coreR + ripple * 11.5 * scaleBoost;
+        const rippleAlpha = (1 - ripple) * 0.82;
+        ctx.save();
+        ctx.rotate(Math.PI / 4);
+        ctx.strokeStyle = `rgba(216, 180, 254, ${rippleAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-rippleSize * 0.75, -rippleSize * 0.75, rippleSize * 1.5, rippleSize * 1.5);
+        ctx.restore();
+
+        // 3. Extra bright sonar burst when user toggles teleporters ON
+        if (burstProgress !== null) {
+            const ease = 1 - Math.pow(1 - burstProgress, 3);
+            const burstR = coreR + ease * 24 * scaleBoost;
+            const burstAlpha = (1 - burstProgress) * 0.95;
+            ctx.beginPath();
+            ctx.arc(0, 0, burstR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(243, 232, 255, ${burstAlpha.toFixed(3)})`;
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+        }
+
+        // 4. Crisp 4-point astral star with dark contrast rim + bright white core
+        const outer = (coreR + 1.4) * (0.94 + breathe * 0.12);
+        const inner = outer * 0.42;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+            const r = i % 2 === 0 ? outer : inner;
+            const angle = (i * Math.PI) / 4;
+            const px = Math.cos(angle) * r;
+            const py = Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(24, 10, 48, 0.85)';
+        ctx.stroke();
+
+        ctx.fillStyle = '#a855f7';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#f3e8ff';
+        ctx.stroke();
+
+        // Gleaming center dot
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.8 * scaleBoost, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+        ctx.restore();
     }
 
     private drawFog(
