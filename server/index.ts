@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync, createReadStream, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
@@ -184,12 +185,29 @@ function serveStatic(distDir: string, req: IncomingMessage, res: ServerResponse)
     createReadStream(target).pipe(res);
 }
 
+function openInBrowser(url: string) {
+    if (process.env.SOKO_NO_OPEN === '1') return;
+    try {
+        if (process.platform === 'win32') {
+            const child = spawn('cmd.exe', ['/c', 'start', '', url], {
+                detached: true,
+                stdio: 'ignore',
+            });
+            child.unref();
+        }
+    } catch {
+        // Ignore browser launch failures; URL is already printed to console
+    }
+}
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 if (isMain) {
     const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)));
     const distDir = join(rootDir, 'dist');
     const port = Number(process.env.PORT ?? 4173);
     const host = process.env.HOST ?? '127.0.0.1';
+    const shouldOpen = process.argv.includes('--open');
+    const url = `http://${host}:${port}/`;
     const savesDir = resolveSavesDir();
     const api = createApiMiddleware(savesDir);
 
@@ -197,9 +215,22 @@ if (isMain) {
         api.handler(req, res, () => serveStatic(distDir, req, res));
     });
 
+    server.on('error', (err: NodeJS.ErrnoException) => {
+        api.close();
+        if (err.code === 'EADDRINUSE') {
+            console.error(`端口 ${port} 已被占用，导航器可能已经在运行中：${url}`);
+            if (shouldOpen) openInBrowser(url);
+            process.exit(0);
+        }
+        console.error('启动服务失败：', err.message);
+        process.exit(1);
+    });
+
     server.listen(port, host, () => {
-        console.log(`《沉星之序》可打关卡导航器已启动: http://${host}:${port}/`);
+        console.log(`《沉星之序》可打关卡导航器已启动: ${url}`);
         console.log(`正在实时监听存档目录: ${savesDir}`);
+        console.log('保持此窗口开启即可持续同步存档，关闭窗口即停止服务。');
+        if (shouldOpen) openInBrowser(url);
     });
 
     const shutdown = () => {
