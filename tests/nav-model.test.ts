@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+    buildNavSnapshot,
     classifyLevelStatus,
     filterAndSortPlayableLevels,
     isLevelVisibleOnMap,
@@ -7,6 +8,9 @@ import {
     type NavLevel,
 } from '../src/nav/nav-model.ts';
 import { computeRelativeDirection } from '../src/nav/direction.ts';
+import { parseStatus } from '../src/engine/status-file.ts';
+import { PROG } from '../src/engine/data.ts';
+import type { History } from '../src/engine/history-file.ts';
 
 function makeLevel(overrides: Partial<NavLevel> = {}): NavLevel {
     const rel = computeRelativeDirection([0, 0], [10, 0], [190, 156]);
@@ -33,8 +37,10 @@ function makeLevel(overrides: Partial<NavLevel> = {}): NavLevel {
 }
 
 describe('nav-model', () => {
-    it('classifies engine LevelState into 4 navigation statuses', () => {
+    it('only calls an open level newly playable when reachability is known', () => {
         expect(classifyLevelStatus('unlocked')).toBe('playable_new');
+        expect(classifyLevelStatus('unlocked', false)).toBe('unknown');
+        expect(classifyLevelStatus('visited', false)).toBe('playable_visited');
         expect(classifyLevelStatus('visited')).toBe('playable_visited');
         expect(classifyLevelStatus('partial')).toBe('playable_visited');
         expect(classifyLevelStatus('solved')).toBe('solved');
@@ -55,6 +61,10 @@ describe('nav-model', () => {
 
         // full: everything visible
         expect(isLevelVisibleOnMap('locked', true, 'full')).toBe(true);
+
+        // A save without overworld.history cannot prove an unsolved level is reachable.
+        expect(isLevelVisibleOnMap('unknown', false, 'map_revealed')).toBe(false);
+        expect(isLevelVisibleOnMap('unknown', true, 'full')).toBe(true);
     });
 
     it('never leaks fogged levels or fogged area names in strict mode search', () => {
@@ -138,6 +148,50 @@ describe('nav-model', () => {
             query: '',
         });
         expect(onlyVisited.map((l) => l.index)).toEqual([2]);
+    });
+
+    const emptyStatus = () => parseStatus(Uint8Array.from([5, ...Array(47).fill(0)]));
+    const emptyHistory: History = { version: 73, hero: [0, 0, 0], heroKey: 0, actions: [], types: [] };
+    const modes = ['strict', 'map_revealed', 'full'] as const;
+    const allFilters = {
+        statusFilter: 'playable_all', layerScope: 'all', activeLayer: 'ground', sortMode: 'nearest', query: '',
+    } as const;
+
+    it.each(modes)('preserves only confirmed visits when history is missing or partial in %s', (spoilerMode) => {
+        const status = emptyStatus();
+        status.levels = [{ name: PROG.levels[0].n, flags: 0 }, { name: PROG.levels[1].n, flags: 1 }];
+        for (const history of [null, { ...emptyHistory, error: 'truncated' }]) {
+            const snap = buildNavSnapshot(status, history, spoilerMode);
+            expect(snap.hasHistory).toBe(false);
+            expect(snap.hero).toBeNull();
+            expect(snap.totals).toMatchObject({ playableNew: 0, playableVisited: 1, solved: 1 });
+            const unknown = snap.levels.filter(l => l.status === 'unknown');
+            expect(unknown.length).toBeGreaterThan(0);
+            expect(unknown.every(l => l.visibleOnMap === (spoilerMode === 'full'))).toBe(true);
+            expect(snap.levels[0].visibleOnMap && snap.levels[1].visibleOnMap).toBe(true);
+            const list = filterAndSortPlayableLevels(snap.levels, { ...allFilters, spoilerMode });
+            expect(list.map(l => l.index)).toEqual([0]);
+            for (const rects of Object.values(snap.fogRectsByLayer)) {
+                expect(rects).toEqual(spoilerMode === 'strict' ? [[...snap.mapCorner, ...snap.mapSize]] : []);
+            }
+            if (spoilerMode === 'strict') expect(snap.levels.every(l => !l.areaRevealed)).toBe(true);
+        }
+    });
+
+    it('keeps counts, sidebar results and markers consistent when revealing the terrain', () => {
+        const status = emptyStatus();
+        for (const spoilerMode of modes) {
+            const snap = buildNavSnapshot(status, emptyHistory, spoilerMode);
+            const list = filterAndSortPlayableLevels(snap.levels, { ...allFilters, spoilerMode });
+            const visible = snap.levels.filter(l => l.visibleOnMap && l.status === 'playable_new');
+            expect(list).toEqual(visible);
+            expect(list.length).toBe(snap.totals.playableNew);
+            for (const [layer, count] of Object.entries(snap.playableCountsByLayer)) {
+                expect(list.filter(l => l.layer === layer)).toHaveLength(count);
+            }
+            if (spoilerMode === 'strict') expect(list.every(l => !l.fogged)).toBe(true);
+            else expect(list.some(l => l.fogged)).toBe(true);
+        }
     });
 
     it('maps only overworld layers 0..2 and excludes fast-travel map rooms (layers 3..5)', () => {

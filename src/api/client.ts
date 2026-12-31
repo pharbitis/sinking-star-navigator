@@ -55,7 +55,7 @@ export interface SaveEventsCallbacks {
     onConnected?: () => void;
     onDisconnected?: () => void;
     onSaveChanged?: (slot: string, updatedAt: number) => void;
-    onSlotsChanged?: () => void;
+    onSlotsChanged?: (forceReload?: boolean) => void;
 }
 
 export function subscribeSaveEvents(callbacks: SaveEventsCallbacks): () => void {
@@ -72,7 +72,7 @@ export function subscribeSaveEvents(callbacks: SaveEventsCallbacks): () => void 
             hasConnectedOnce = true;
             callbacks.onConnected?.();
             if (isReconnect) {
-                callbacks.onSlotsChanged?.();
+                callbacks.onSlotsChanged?.(true);
             }
         });
 

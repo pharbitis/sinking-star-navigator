@@ -1,4 +1,5 @@
 import { layerLabelZh, type LayerKey } from '../nav/direction.ts';
+import { getLanguage, layerLabel, type Language } from './i18n.ts';
 import {
     filterAndSortPlayableLevels,
     type FilterOptions,
@@ -35,33 +36,35 @@ export class Sidebar {
     private lastActiveLayer: LayerKey = 'ground';
     private lastSpoilerMode: SpoilerMode = 'strict';
     private selectedLevelIndex: number | null = null;
+    private language: Language = getLanguage();
 
     constructor(root: HTMLElement, callbacks: SidebarCallbacks) {
         this.root = root;
         this.callbacks = callbacks;
+        const en = this.language === 'en';
 
         this.root.innerHTML = `
             <div class="sidebar-header">
                 <div class="sidebar-title-row">
-                    <h2>当前可打关卡</h2>
+                    <h2>${en ? 'Playable levels' : '当前可打关卡'}</h2>
                     <span class="sidebar-summary" id="sb-summary">加载中...</span>
                 </div>
                 <div class="sidebar-search-row">
-                    <input type="search" id="sb-search" placeholder="搜索中文区域名或关卡..." autocomplete="off" />
-                    <select id="sb-sort" title="排序方式">
-                        <option value="nearest">离我最近</option>
-                        <option value="area">按区域分组</option>
+                    <input type="search" id="sb-search" placeholder="${en ? 'Search area or level...' : '搜索中文区域名或关卡...'}" autocomplete="off" />
+                    <select id="sb-sort" title="${en ? 'Sort order' : '排序方式'}">
+                        <option value="nearest">${en ? 'Same layer first · direct distance' : '同层优先 · 直线距离'}</option>
+                        <option value="area">${en ? 'Group by area' : '按区域分组'}</option>
                     </select>
                 </div>
                 <div class="sidebar-filter-row">
-                    <div class="pill-group" role="group" aria-label="状态筛选">
-                        <button type="button" class="pill active" data-status="playable_all">全部可打</button>
-                        <button type="button" class="pill" data-status="playable_new">新可打</button>
-                        <button type="button" class="pill" data-status="playable_visited">进过未通</button>
+                    <div class="pill-group" role="group" aria-label="${en ? 'Status filter' : '状态筛选'}">
+                        <button type="button" class="pill active" data-status="playable_all">${en ? 'All playable' : '全部可打'}</button>
+                        <button type="button" class="pill" data-status="playable_new">${en ? 'New' : '新可打'}</button>
+                        <button type="button" class="pill" data-status="playable_visited">${en ? 'Visited' : '进过未通'}</button>
                     </div>
-                    <div class="pill-group" role="group" aria-label="层级范围">
-                        <button type="button" class="pill active" data-scope="all">全部三层</button>
-                        <button type="button" class="pill" data-scope="current">仅当前层</button>
+                    <div class="pill-group" role="group" aria-label="${en ? 'Layer scope' : '层级范围'}">
+                        <button type="button" class="pill active" data-scope="all">${en ? 'All layers' : '全部三层'}</button>
+                        <button type="button" class="pill" data-scope="current">${en ? 'Current layer' : '仅当前层'}</button>
                     </div>
                 </div>
             </div>
@@ -118,10 +121,15 @@ export class Sidebar {
         this.lastSpoilerMode = spoilerMode;
         this.selectedLevelIndex = selectedLevelIndex;
 
-        const totalPlayable = snapshot.totals.playableNew + snapshot.totals.playableVisited;
-        this.summaryEl.innerHTML = `共 <strong>${totalPlayable}</strong> 关 · <span class="c-new">新 ${snapshot.totals.playableNew}</span> / <span class="c-visited">未通 ${snapshot.totals.playableVisited}</span>`;
-
         this.renderList();
+    }
+
+    public clear(message: string) {
+        this.lastSnapshot = null;
+        this.selectedLevelIndex = null;
+        this.summaryEl.textContent = '';
+        this.listEl.innerHTML = '<div class="sidebar-empty"></div>';
+        this.listEl.firstElementChild!.textContent = message;
     }
 
     public scrollToSelected() {
@@ -143,9 +151,22 @@ export class Sidebar {
         };
 
         const items = filterAndSortPlayableLevels(this.lastSnapshot.levels, opts);
+        const { playableNew, playableVisited } = this.lastSnapshot.totals;
+        const total = playableNew + playableVisited;
+        this.summaryEl.innerHTML = items.length !== total
+            ? (this.language === 'en' ? `Showing <strong>${items.length}</strong> / ${total}` : `筛选出 <strong>${items.length}</strong> / ${total} 关`)
+            : (this.language === 'en'
+                ? `Total <strong>${total}</strong> · <span class="c-new">new ${playableNew}</span> / <span class="c-visited">visited ${playableVisited}</span>`
+                : `共 <strong>${total}</strong> 关 · <span class="c-new">新 ${playableNew}</span> / <span class="c-visited">未通 ${playableVisited}</span>`);
 
         if (items.length === 0) {
-            const emptyMsg =
+            const emptyMsg = this.language === 'en'
+                ? (this.query.trim() !== ''
+                    ? 'No matching discovered playable levels.'
+                    : this.layerScope === 'current'
+                      ? 'No playable levels match this layer. Try all layers or another tab.'
+                      : 'No playable levels match the current filters.')
+                :
                 this.query.trim() !== ''
                     ? '没有匹配的已发现可打关卡。'
                     : this.layerScope === 'current'
@@ -175,15 +196,15 @@ export class Sidebar {
 
             const statusBadge =
                 level.status === 'playable_new'
-                    ? '<span class="card-badge badge-new">新可打</span>'
+                    ? `<span class="card-badge badge-new">${this.language === 'en' ? 'New' : '新可打'}</span>`
                     : level.isPartial
-                      ? '<span class="card-badge badge-visited">部分完成</span>'
-                      : '<span class="card-badge badge-visited">进过未通</span>';
+                      ? `<span class="card-badge badge-visited">${this.language === 'en' ? 'Partial' : '部分完成'}</span>`
+                      : `<span class="card-badge badge-visited">${this.language === 'en' ? 'Visited' : '进过未通'}</span>`;
 
-            const layerTag = `<span class="card-layer layer-${level.layer}">${layerLabelZh(level.layer).replace('层', '')}</span>`;
+            const layerTag = `<span class="card-layer layer-${level.layer}">${this.language === 'en' ? layerLabel(level.layer, this.language) : layerLabelZh(level.layer).replace('层', '')}</span>`;
             const currentPill =
                 this.lastSnapshot.currentLevelIndex === level.index
-                    ? '<span class="card-playing">游玩中</span>'
+                    ? `<span class="card-playing">${this.language === 'en' ? 'Playing' : '游玩中'}</span>`
                     : '';
 
             const rawSub =

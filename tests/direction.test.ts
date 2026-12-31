@@ -47,10 +47,10 @@ describe('direction (torus overworld navigation)', () => {
     it('formats same-layer and cross-layer direction hints cleanly', () => {
         const rel = computeRelativeDirection([0, 0], [15, 15], MAP_SIZE);
         expect(formatDirectionHint(rel, true, 'ground')).toBe('东北方 · 约 21 格');
-        expect(formatDirectionHint(rel, false, 'sky')).toBe('天空层 · 东北方 约 21 格');
+        expect(formatDirectionHint(rel, false, 'sky')).toBe('需换至天空层 · 东北方水平约 21 格');
 
         const near = computeRelativeDirection([0, 0], [1, 1], MAP_SIZE);
         expect(formatDirectionHint(near, true, 'ground')).toBe('就在附近');
-        expect(formatDirectionHint(near, false, 'underworld')).toBe('地下层 · 正下方附近');
+        expect(formatDirectionHint(near, false, 'underworld')).toBe('需换至地下层 · 正下方附近');
     });
 });

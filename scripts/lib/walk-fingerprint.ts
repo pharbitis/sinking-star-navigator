@@ -19,7 +19,6 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PROG } from '../../src/engine/data.ts';
 import { worldReady } from '../../src/engine/world-data.ts';
-import { DEMO_STATUS, demoHistory } from '../../src/engine/demo-save.ts';
 import { computeProgress, setProgressCache, type ProgressStatus } from '../../src/engine/model/progress.ts';
 import { levelNeedsMet, metPadRoutes } from '../../src/engine/model/route-needs.ts';
 import { staticRoles } from '../../src/engine/model/static-roles.ts';
@@ -270,9 +269,17 @@ export function staticRolesOutputs(): WalkOutputs {
     };
 }
 
-/** The empty save with its `demo` flag cleared, so the walk runs from the new game's start: { status, history }. */
+/** Build an empty campaign from the same extracted starting position as staticRoles(). */
 export function freshCampaign(): Campaign {
-    return { status: DEMO_STATUS, history: { ...demoHistory(), demo: false } };
+    const start = PROG.fog?.start;
+    if (!start?.hero) throw new Error('Missing start position in progress.json. Run npm run data first.');
+    return {
+        status: { version: 33, rank: 0, achievements: 0n, treasureFlags: 0, artifacts: 0n, levels: [], openedFreezers: [] },
+        history: {
+            version: 73, types: [], actions: [], hero: [...start.hero], heroKey: -1,
+            pinsOn: [...(start.pins ?? [])], demo: false,
+        },
+    };
 }
 
 /** The folder of a campaign: a folder path as given, else a campaign name in the saves folder. */

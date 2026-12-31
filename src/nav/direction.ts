@@ -91,7 +91,7 @@ export function formatDirectionHint(
     const layerText = layerLabelZh(targetLayer);
     if (rel.bearing === '就在附近') {
         const vertical = targetLayer === 'sky' ? '正上方附近' : targetLayer === 'underworld' ? '正下方附近' : '同一水平位置附近';
-        return `${layerText} · ${vertical}`;
+        return `需换至${layerText} · ${vertical}`;
     }
-    return `${layerText} · ${rel.bearing}方 约 ${rel.distance} 格`;
+    return `需换至${layerText} · ${rel.bearing}方水平约 ${rel.distance} 格`;
 }

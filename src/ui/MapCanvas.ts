@@ -3,11 +3,16 @@ import mapSkyUrl from '../engine/assets/map-sky.avif';
 import mapUnderworldUrl from '../engine/assets/map-underworld.avif';
 import type { LayerKey } from '../nav/direction.ts';
 import type { NavLevel, NavSnapshot, SpoilerMode } from '../nav/nav-model.ts';
+import { getLanguage, translateHint } from './i18n.ts';
 
 const LAYER_URLS: Record<LayerKey, string> = {
     ground: mapGroundUrl,
     sky: mapSkyUrl,
     underworld: mapUnderworldUrl,
+};
+
+const MARKER_ORDER: Record<NavLevel['status'], number> = {
+    unknown: 0, locked: 0, solved: 1, playable_visited: 2, playable_new: 3,
 };
 
 export interface MapCanvasOptions {
@@ -50,6 +55,8 @@ export class MapCanvas {
     private lastPointer = { x: 0, y: 0 };
     private rafId = 0;
     private resizeObserver: ResizeObserver;
+    private viewport = { width: 0, height: 0 };
+    private visibleLevels: NavLevel[] = [];
 
     constructor(options: MapCanvasOptions) {
         this.container = options.container;
@@ -91,6 +98,7 @@ export class MapCanvas {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = Math.max(1, Math.floor(rect.width));
         const h = Math.max(1, Math.floor(rect.height));
+        this.viewport = { width: w, height: h };
         this.canvas.width = Math.floor(w * dpr);
         this.canvas.height = Math.floor(h * dpr);
         this.canvas.style.width = `${w}px`;
@@ -110,10 +118,13 @@ export class MapCanvas {
         selectedLevelIndex: number | null,
     ) {
         const firstLoad = this.snapshot === null;
+        const needsRefresh = this.snapshot !== snapshot || this.activeLayer !== activeLayer || this.spoilerMode !== spoilerMode;
+        if (this.spoilerMode !== spoilerMode || this.activeLayer !== activeLayer) this.targetCamera = null;
         this.snapshot = snapshot;
         this.activeLayer = activeLayer;
         this.spoilerMode = spoilerMode;
         this.selectedLevelIndex = selectedLevelIndex;
+        if (needsRefresh) this.refreshVisibleLevels();
 
         if (firstLoad) {
             this.hasInitialFit = true;
@@ -129,8 +140,17 @@ export class MapCanvas {
         }
     }
 
+    public clear() {
+        this.snapshot = null;
+        this.selectedLevelIndex = null;
+        this.targetCamera = null;
+        this.refreshVisibleLevels();
+        this.ctx.clearRect(0, 0, this.viewport.width, this.viewport.height);
+    }
+
     public setShowSolved(show: boolean) {
         this.showSolved = show;
+        this.refreshVisibleLevels();
     }
 
     public setShowTeleporters(show: boolean) {
@@ -161,10 +181,9 @@ export class MapCanvas {
     }
 
     private computeIdealScale(multiplier: number): number {
-        const rect = this.container.getBoundingClientRect();
         const [mw, mh] = this.snapshot?.mapSize ?? [190, 156];
-        const base = Math.min(rect.width / mw, rect.height / mh) || 4;
-        return Math.max(2, Math.min(28, base * multiplier));
+        const base = Math.min(this.viewport.width / mw, this.viewport.height / mh) || 4;
+        return Math.max(0.1, Math.min(28, base * multiplier));
     }
 
     private moveCamera(cx: number, cy: number, scale: number, animate: boolean) {
@@ -177,16 +196,14 @@ export class MapCanvas {
     }
 
     private mapToScreen(mx: number, my: number): [number, number] {
-        const rect = this.container.getBoundingClientRect();
-        const sx = (mx - this.camera.cx) * this.camera.scale + rect.width / 2;
-        const sy = (my - this.camera.cy) * this.camera.scale + rect.height / 2;
+        const sx = (mx - this.camera.cx) * this.camera.scale + this.viewport.width / 2;
+        const sy = (my - this.camera.cy) * this.camera.scale + this.viewport.height / 2;
         return [sx, sy];
     }
 
     private screenToMap(sx: number, sy: number): [number, number] {
-        const rect = this.container.getBoundingClientRect();
-        const mx = (sx - rect.width / 2) / this.camera.scale + this.camera.cx;
-        const my = (sy - rect.height / 2) / this.camera.scale + this.camera.cy;
+        const mx = (sx - this.viewport.width / 2) / this.camera.scale + this.camera.cx;
+        const my = (sy - this.viewport.height / 2) / this.camera.scale + this.camera.cy;
         return [mx, my];
     }
 
@@ -260,7 +277,8 @@ export class MapCanvas {
                 const [beforeX, beforeY] = this.screenToMap(sx, sy);
 
                 const zoomFactor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-                const nextScale = Math.max(1.8, Math.min(34, this.camera.scale * zoomFactor));
+                const minScale = Math.min(1.8, this.computeIdealScale(0.95));
+                const nextScale = Math.max(minScale, Math.min(34, this.camera.scale * zoomFactor));
                 this.camera.scale = nextScale;
 
                 // Keep cursor-anchored map coordinate fixed
@@ -271,23 +289,21 @@ export class MapCanvas {
         );
     }
 
-    private visibleLevelsOnActiveLayer(): NavLevel[] {
-        if (!this.snapshot) return [];
-        return this.snapshot.levels.filter((level) => {
-            if (level.layer !== this.activeLayer) return false;
-            if (!level.visibleOnMap) return false;
-            if (level.status === 'solved' && !this.showSolved) return false;
-            return true;
-        });
+    private refreshVisibleLevels() {
+        this.hideTooltip();
+        this.hoveredLevelIndex = null;
+        this.visibleLevels = (this.snapshot?.levels ?? [])
+            .filter((level) => level.layer === this.activeLayer && level.visibleOnMap &&
+                (this.showSolved || level.status !== 'solved'))
+            .sort((a, b) => MARKER_ORDER[a.status] - MARKER_ORDER[b.status]);
     }
 
     private hitTestLevel(sx: number, sy: number): NavLevel | null {
-        const candidates = this.visibleLevelsOnActiveLayer();
         let best: NavLevel | null = null;
         let bestDist = 14; // hit radius in CSS pixels
 
         // Prefer playable levels over solved/locked when overlapping
-        for (const level of candidates) {
+        for (const level of this.visibleLevels) {
             const [lx, ly] = this.mapToScreen(level.mapPos[0], level.mapPos[1]);
             const d = Math.hypot(lx - sx, ly - sy);
             const priorityBias =
@@ -301,16 +317,17 @@ export class MapCanvas {
     }
 
     private showTooltip(level: NavLevel, sx: number, sy: number) {
+        const en = getLanguage() === 'en';
         const badgeText =
             level.status === 'playable_new'
-                ? '新可打'
+                ? (en ? 'New' : '新可打')
                 : level.status === 'playable_visited'
                   ? level.isPartial
-                      ? '部分完成'
-                      : '进过未通'
+                      ? (en ? 'Partial' : '部分完成')
+                      : (en ? 'Visited' : '进过未通')
                   : level.status === 'solved'
-                    ? '已通关'
-                    : '未解锁';
+                    ? (en ? 'Cleared' : '已通关')
+                    : level.status === 'unknown' ? (en ? 'Reachability unknown' : '可达性未知') : (en ? 'Locked' : '未解锁');
 
         const extraId =
             this.spoilerMode === 'full' || level.status === 'solved'
@@ -322,7 +339,7 @@ export class MapCanvas {
                 <span class="tt-badge status-${level.status}">${badgeText}</span>
                 <span class="tt-title">${escapeHtml(level.displayName)}</span>
             </div>
-            <div class="tt-meta">${escapeHtml(level.directionHint)}</div>
+            <div class="tt-meta">${escapeHtml(translateHint(level.directionHint))}</div>
             ${extraId}
         `;
         this.tooltip.classList.remove('hidden');
@@ -369,9 +386,7 @@ export class MapCanvas {
 
     private render(now: number) {
         const ctx = this.ctx;
-        const rect = this.container.getBoundingClientRect();
-        const w = rect.width;
-        const h = rect.height;
+        const { width: w, height: h } = this.viewport;
 
         ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#070b13';
@@ -387,7 +402,8 @@ export class MapCanvas {
         // 1. Base map terrain image
         const img = this.images[this.activeLayer];
         ctx.save();
-        if (img && img.complete && img.naturalWidth > 0) {
+        const concealTerrain = this.spoilerMode === 'strict' && !this.snapshot.hasHistory;
+        if (!concealTerrain && img && img.complete && img.naturalWidth > 0) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, ox, oy, mapScreenW, mapScreenH);
@@ -402,7 +418,7 @@ export class MapCanvas {
         ctx.strokeRect(ox, oy, mapScreenW, mapScreenH);
 
         // 2. Fog-of-war mask (strict mode only)
-        if (this.spoilerMode === 'strict' && this.snapshot.hasHistory) {
+        if (this.spoilerMode === 'strict') {
             this.drawFog(ctx, ox, oy, mw, mh);
         }
         ctx.restore();
@@ -427,23 +443,20 @@ export class MapCanvas {
         // 4. Shortest torus guide line from hero to selected level
         const selected =
             this.selectedLevelIndex !== null ? this.snapshot.levels[this.selectedLevelIndex] : null;
-        if (selected && selected.layer === this.activeLayer && this.snapshot.hero && selected.relative) {
+        if (
+            selected &&
+            selected.visibleOnMap &&
+            (this.showSolved || selected.status !== 'solved') &&
+            selected.layer === this.activeLayer &&
+            this.snapshot.hero &&
+            selected.relative
+        ) {
             this.drawGuideLine(ctx, this.snapshot.hero.mapPos, selected.mapPos, selected.relative.dx, selected.relative.dy, mw, mh, now);
         }
 
         // 5. Level markers (layered: locked -> solved -> visited -> new -> selected)
-        const visible = this.visibleLevelsOnActiveLayer();
         const pulse = 0.5 + 0.5 * Math.sin(now / 360);
-
-        const order: Record<NavLevel['status'], number> = {
-            locked: 0,
-            solved: 1,
-            playable_visited: 2,
-            playable_new: 3,
-        };
-        visible.sort((a, b) => order[a.status] - order[b.status]);
-
-        for (const level of visible) {
+        for (const level of this.visibleLevels) {
             const [lx, ly] = this.mapToScreen(level.mapPos[0], level.mapPos[1]);
             if (lx < -24 || ly < -24 || lx > w + 24 || ly > h + 24) continue;
             const isSelected = level.index === this.selectedLevelIndex;
@@ -563,7 +576,7 @@ export class MapCanvas {
         ctx.rect(ox, oy, mw * scale, mh * scale);
         ctx.clip();
 
-        ctx.fillStyle = 'rgba(7, 11, 20, 0.96)';
+        ctx.fillStyle = '#070b14';
         for (const [wx, wy, rw, rh] of rects) {
             const baseLeft = wx - cornerX;
             const baseTop = mh - (wy + rh - cornerY);

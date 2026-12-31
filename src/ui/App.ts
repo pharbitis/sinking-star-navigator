@@ -17,6 +17,7 @@ import {
 } from '../nav/nav-model.ts';
 import { MapCanvas } from './MapCanvas.ts';
 import { Sidebar } from './Sidebar.ts';
+import { getLanguage, toggleLanguage, type Language } from './i18n.ts';
 
 export class App {
     private root: HTMLElement;
@@ -36,6 +37,7 @@ export class App {
     private btnFitMap!: HTMLButtonElement;
     private btnToggleSolved!: HTMLButtonElement;
     private btnTogglePads!: HTMLButtonElement;
+    private btnLanguage!: HTMLButtonElement;
 
     private slots: SaveSlotInfo[] = [];
     private activeSlot: string | null = null;
@@ -44,6 +46,7 @@ export class App {
     private selectedLevelIndex: number | null = null;
     private showSolved = true;
     private showTeleporters = true;
+    private language: Language = getLanguage();
 
     private lastStatus: Status | null = null;
     private lastHistory: History | null = null;
@@ -52,55 +55,61 @@ export class App {
     private unsubscribeEvents: (() => void) | null = null;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private toastTimer: ReturnType<typeof setTimeout> | null = null;
+    private loadGeneration = 0;
+    private slotListGeneration = 0;
+    private reloadPending = false;
+    private destroyed = false;
 
     constructor(root: HTMLElement) {
         this.root = root;
         this.renderShell();
         this.bindControls();
-        void this.initialize();
+        this.initialize();
     }
 
     private renderShell() {
+        const en = this.language === 'en';
         this.root.innerHTML = `
             <header class="topbar">
                 <div class="topbar-left">
                     <div class="brand">
                         <span class="brand-star">✦</span>
-                        <span class="brand-name">沉星之序 · 关卡定位器</span>
+                        <span class="brand-name">${en ? 'Sinking Star · Level Navigator' : '沉星之序 · 关卡定位器'}</span>
                     </div>
                     <div class="save-picker">
-                        <select id="slot-select" aria-label="选择存档槽位"></select>
-                        <button type="button" id="btn-refresh" class="icon-btn" title="立即重新读取存档">↻</button>
+                        <select id="slot-select" aria-label="${en ? 'Select save slot' : '选择存档槽位'}"></select>
+                        <button type="button" id="btn-refresh" class="icon-btn" title="${en ? 'Reload save data' : '立即重新读取存档'}">↻</button>
                     </div>
                     <div class="sync-indicator" id="sync-indicator">
                         <span class="sync-dot" id="sync-dot"></span>
-                        <span class="sync-text" id="sync-text">连接本地存档...</span>
+                        <span class="sync-text" id="sync-text">${en ? 'Connecting to local saves...' : '连接本地存档...'}</span>
                     </div>
                 </div>
 
                 <div class="topbar-center">
-                    <div class="layer-tabs" role="tablist" aria-label="世界层">
+                    <div class="layer-tabs" role="tablist" aria-label="${en ? 'World layers' : '世界层'}">
                         <button type="button" class="layer-tab active" data-layer="ground">
-                            <span>地面</span>
+                            <span>${en ? 'Ground' : '地面'}</span>
                             <span class="tab-badge" data-badge="ground">0</span>
                         </button>
                         <button type="button" class="layer-tab" data-layer="sky">
-                            <span>天空</span>
+                            <span>${en ? 'Sky' : '天空'}</span>
                             <span class="tab-badge" data-badge="sky">0</span>
                         </button>
                         <button type="button" class="layer-tab" data-layer="underworld">
-                            <span>地下</span>
+                            <span>${en ? 'Underworld' : '地下'}</span>
                             <span class="tab-badge" data-badge="underworld">0</span>
                         </button>
                     </div>
                 </div>
 
                 <div class="topbar-right">
-                    <div class="hero-pill" id="hero-pill">定位中...</div>
-                    <div class="spoiler-switch" role="group" aria-label="剧透显示模式">
-                        <button type="button" class="spoiler-btn active" data-spoiler="strict" title="默认：遵循存档迷雾，隐藏未探索区域与未发现关卡">防剧透</button>
-                        <button type="button" class="spoiler-btn" data-spoiler="map_revealed" title="去掉底图迷雾方便看地形，仍隐藏未解锁关卡">看底图</button>
-                        <button type="button" class="spoiler-btn" data-spoiler="full" title="显示全部关卡位置与内部名称">全显示</button>
+                    <div class="hero-pill" id="hero-pill">${en ? 'Locating...' : '定位中...'}</div>
+                    <div class="spoiler-switch" role="group" aria-label="${en ? 'Spoiler display mode' : '剧透显示模式'}">
+                        <button type="button" class="spoiler-btn active" data-spoiler="strict" title="${en ? 'Respect save fog and hide unexplored areas' : '默认：遵循存档迷雾，隐藏未探索区域与未发现关卡'}">${en ? 'Spoiler safe' : '防剧透'}</button>
+                        <button type="button" class="spoiler-btn" data-spoiler="map_revealed" title="${en ? 'Show terrain while keeping locked levels hidden' : '去掉底图迷雾方便看地形，仍隐藏未解锁关卡'}">${en ? 'Reveal terrain' : '看底图'}</button>
+                        <button type="button" class="spoiler-btn" data-spoiler="full" title="${en ? 'Show all levels and internal names' : '显示全部关卡位置与内部名称'}">${en ? 'Show all' : '全显示'}</button>
+                        <button type="button" id="btn-language" class="spoiler-btn" title="${en ? '切换到中文' : 'Switch to English'}">${en ? '中文' : 'EN'}</button>
                     </div>
                 </div>
             </header>
@@ -110,17 +119,17 @@ export class App {
             <main class="workspace">
                 <section class="map-pane" id="map-pane">
                     <div class="map-controls">
-                        <button type="button" id="btn-focus-hero" class="map-btn" title="定位到角色当前位置">◎ 回到我这里</button>
-                        <button type="button" id="btn-fit-map" class="map-btn" title="查看整张大地图">⊞ 全图</button>
-                        <button type="button" id="btn-toggle-solved" class="map-btn active" title="显示或隐藏已通关关卡点">✓ 已通关</button>
-                        <button type="button" id="btn-toggle-pads" class="map-btn active" title="显示或隐藏已激活传送点">✦ 传送点</button>
+                        <button type="button" id="btn-focus-hero" class="map-btn" title="${en ? 'Focus on your current position' : '定位到角色当前位置'}">◎ ${en ? 'Focus on me' : '回到我这里'}</button>
+                        <button type="button" id="btn-fit-map" class="map-btn" title="${en ? 'Fit the whole map' : '查看整张大地图'}">⊞ ${en ? 'Fit map' : '全图'}</button>
+                        <button type="button" id="btn-toggle-solved" class="map-btn active" title="${en ? 'Show or hide cleared levels' : '显示或隐藏已通关关卡点'}">✓ ${en ? 'Cleared' : '已通关'}</button>
+                        <button type="button" id="btn-toggle-pads" class="map-btn active" title="${en ? 'Show or hide active teleport pads' : '显示或隐藏已激活传送点'}">✦ ${en ? 'Teleporters' : '传送点'}</button>
                     </div>
                     <div class="map-legend">
-                        <span class="legend-item"><i class="dot dot-hero"></i>当前位置</span>
-                        <span class="legend-item"><i class="dot dot-new"></i>新可打</span>
-                        <span class="legend-item"><i class="dot dot-visited"></i>进过未通</span>
-                        <span class="legend-item"><i class="dot dot-solved"></i>已通关</span>
-                        <span class="legend-item"><i class="dot dot-pad"></i>传送点</span>
+                        <span class="legend-item"><i class="dot dot-hero"></i>${en ? 'Current position' : '当前位置'}</span>
+                        <span class="legend-item"><i class="dot dot-new"></i>${en ? 'Newly playable' : '新可打'}</span>
+                        <span class="legend-item"><i class="dot dot-visited"></i>${en ? 'Visited, uncleared' : '进过未通'}</span>
+                        <span class="legend-item"><i class="dot dot-solved"></i>${en ? 'Cleared' : '已通关'}</span>
+                        <span class="legend-item"><i class="dot dot-pad"></i>${en ? 'Teleporter' : '传送点'}</span>
                     </div>
                 </section>
                 <aside class="sidebar" id="sidebar-pane"></aside>
@@ -142,6 +151,7 @@ export class App {
         this.btnFitMap = this.root.querySelector('#btn-fit-map')!;
         this.btnToggleSolved = this.root.querySelector('#btn-toggle-solved')!;
         this.btnTogglePads = this.root.querySelector('#btn-toggle-pads')!;
+        this.btnLanguage = this.root.querySelector('#btn-language')!;
 
         const mapPane = this.root.querySelector<HTMLElement>('#map-pane')!;
         const sidebarPane = this.root.querySelector<HTMLElement>('#sidebar-pane')!;
@@ -165,15 +175,14 @@ export class App {
         this.slotSelect.addEventListener('change', () => {
             const slot = this.slotSelect.value;
             if (slot && slot !== this.activeSlot) {
-                this.activeSlot = slot;
-                this.selectedLevelIndex = null;
+                ++this.slotListGeneration;
+                this.switchSlot(slot);
                 void this.loadSlot(slot, true);
             }
         });
 
         this.refreshBtn.addEventListener('click', () => {
-            if (this.activeSlot) void this.loadSlot(this.activeSlot, false);
-            else void this.refreshSlotList(true);
+            void this.refreshSlotList(true);
         });
 
         this.layerTabs.forEach((tab) => {
@@ -195,7 +204,7 @@ export class App {
 
         this.btnFocusHero.addEventListener('click', () => {
             if (!this.snapshot?.hero) {
-                this.showToast('当前存档缺少角色大地图位置');
+                this.showToast(this.language === 'en' ? 'The save has no overworld position for the hero.' : '当前存档缺少角色大地图位置');
                 return;
             }
             if (this.snapshot.hero.layer !== this.activeLayer) {
@@ -219,78 +228,125 @@ export class App {
             this.btnTogglePads.classList.toggle('active', this.showTeleporters);
             this.mapCanvas.setShowTeleporters(this.showTeleporters);
         });
-    }
 
-    private async initialize() {
-        await this.refreshSlotList(true);
-
-        this.unsubscribeEvents = subscribeSaveEvents({
-            onConnected: () => {
-                this.setSyncState('live', this.formatSyncTime(Date.now()));
-            },
-            onDisconnected: () => {
-                this.setSyncState('warn', '监听断开，重连中...');
-            },
-            onSaveChanged: (slot) => {
-                if (!this.activeSlot || slot === this.activeSlot) {
-                    const target = this.activeSlot ?? slot;
-                    void this.loadSlot(target, false, true);
-                } else {
-                    void this.refreshSlotList(false);
-                }
-            },
-            onSlotsChanged: () => {
-                void this.refreshSlotList(false);
-            },
+        this.btnLanguage.addEventListener('click', () => {
+            toggleLanguage();
+            window.location.reload();
         });
     }
 
-    private async refreshSlotList(autoLoad: boolean) {
+    private initialize() {
+        this.unsubscribeEvents = subscribeSaveEvents({
+            onDisconnected: () => {
+                this.setSyncState('warn', this.language === 'en' ? 'Watcher disconnected, reconnecting...' : '监听断开，重连中...');
+            },
+            onSaveChanged: (slot) => {
+                // Removing a status file may produce a file event without a directory event.
+                void this.refreshSlotList(slot === this.activeSlot, true);
+            },
+            onSlotsChanged: (forceReload = false) => {
+                void this.refreshSlotList(forceReload);
+            },
+        });
+        void this.refreshSlotList(true);
+    }
+
+    private switchSlot(slot: string | null) {
+        ++this.loadGeneration;
+        this.reloadPending = false;
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        this.activeSlot = slot;
+        this.lastStatus = null;
+        this.lastHistory = null;
+        this.snapshot = null;
+        this.selectedLevelIndex = null;
+        this.mapCanvas.clear();
+        this.sidebar.clear(slot ? (this.language === 'en' ? 'Reading save…' : '读取存档中…') : (this.language === 'en' ? 'No usable save found.' : '未找到可用存档。'));
+        this.heroPill.textContent = slot ? (this.language === 'en' ? 'Locating…' : '定位中…') : (this.language === 'en' ? 'No save' : '暂无存档');
+        this.layerTabs.forEach((tab) => {
+            const badge = tab.querySelector<HTMLElement>('[data-badge]');
+            if (badge) {
+                badge.textContent = '0';
+                badge.classList.remove('has-items');
+            }
+        });
+        this.hideBanner();
+        this.toastEl.classList.add('hidden');
+    }
+
+    private async refreshSlotList(autoLoad: boolean, fromWatchEvent = false) {
+        if (this.destroyed) return;
+        // Overlapping directory events may supersede an in-flight refresh requested by a reconnect.
+        this.reloadPending ||= autoLoad;
+        const listGeneration = ++this.slotListGeneration;
         try {
             const resp = await fetchSaveSlots();
+            if (listGeneration !== this.slotListGeneration) return;
             this.slots = resp.slots;
 
             if (!resp.exists || resp.slots.length === 0) {
-                this.slotSelect.innerHTML = '<option value="">未找到存档</option>';
+                this.slotSelect.innerHTML = `<option value="">${this.language === 'en' ? 'No save found' : '未找到存档'}</option>`;
+                this.switchSlot(null);
                 this.showBanner(
                     `未在目录 <code>${escapeHtml(resp.savesDir)}</code> 中检测到《沉星之序》存档（需包含 Status.sokoban_status）。若存档位于其他路径，请通过环境变量 <code>SOKO_SAVES</code> 指定后重启。`,
                 );
-                this.setSyncState('warn', '未检测到存档');
+                this.setSyncState('warn', this.language === 'en' ? 'No save detected' : '未检测到存档');
                 return;
             }
 
-            this.hideBanner();
+            const previousSlot = this.activeSlot;
             const currentValid = this.activeSlot && this.slots.some((s) => s.id === this.activeSlot);
             const selectedSlot = currentValid ? this.activeSlot! : this.slots[0].id;
-            this.activeSlot = selectedSlot;
+            if (selectedSlot !== previousSlot) this.switchSlot(selectedSlot);
 
             this.slotSelect.innerHTML = this.slots
                 .map(
                     (s) =>
-                        `<option value="${escapeHtml(s.id)}" ${s.id === selectedSlot ? 'selected' : ''}>存档：${escapeHtml(s.name)}</option>`,
+                        `<option value="${escapeHtml(s.id)}" ${s.id === selectedSlot ? 'selected' : ''}>${this.language === 'en' ? 'Save: ' : '存档：'}${escapeHtml(s.name)}</option>`,
                 )
                 .join('');
 
-            if (autoLoad || !this.snapshot) {
-                await this.loadSlot(selectedSlot, true);
+            if (this.reloadPending || !this.snapshot) {
+                this.reloadPending = false;
+                await this.loadSlot(selectedSlot, !this.snapshot, fromWatchEvent && selectedSlot === previousSlot);
             }
         } catch (err) {
-            this.setSyncState('error', '无法连接本地服务');
-            this.showToast(err instanceof Error ? err.message : '读取存档目录失败');
+            if (listGeneration !== this.slotListGeneration) return;
+            this.setSyncState('error', this.language === 'en' ? 'Cannot connect to local service' : '无法连接本地服务');
+            this.showToast(err instanceof Error ? err.message : (this.language === 'en' ? 'Failed to read save directory' : '读取存档目录失败'));
         }
     }
 
-    private async loadSlot(slot: string, isInitialOrSwitch: boolean, fromWatchEvent = false) {
+    private async loadSlot(
+        slot: string,
+        isInitialOrSwitch: boolean,
+        fromWatchEvent = false,
+        attempt = 0,
+    ) {
+        if (this.destroyed || slot !== this.activeSlot) return;
+        const requestGeneration = ++this.loadGeneration;
         if (this.retryTimer) {
             clearTimeout(this.retryTimer);
             this.retryTimer = null;
         }
-        this.setSyncState('syncing', '正在同步存档...');
+        this.setSyncState('syncing', this.language === 'en' ? 'Syncing save...' : '正在同步存档...');
 
         try {
             const payload = await fetchSaveFiles(slot);
+            if (requestGeneration !== this.loadGeneration || slot !== this.activeSlot) return;
             const parsedStatus = parseStatus(payload.statusBytes);
-            const parsedHistory = payload.historyBytes ? parseHistory(payload.historyBytes) : null;
+            let parsedHistory: History | null = null;
+            let historyError: string | null = null;
+            if (payload.historyBytes) {
+                try {
+                    const history = parseHistory(payload.historyBytes);
+                    if (history.error) historyError = history.error;
+                    else parsedHistory = history;
+                } catch (err) {
+                    historyError = err instanceof Error ? err.message : '历史数据格式无效';
+                }
+            }
 
             const prevPlayable = this.snapshot
                 ? this.snapshot.totals.playableNew + this.snapshot.totals.playableVisited
@@ -300,15 +356,20 @@ export class App {
             this.lastHistory = parsedHistory;
 
             this.rebuildSnapshot(isInitialOrSwitch);
-            this.setSyncState('live', this.formatSyncTime(payload.fetchedAt));
-
-            if (!parsedHistory) {
-                this.showBanner('当前存档缺少 overworld.history，暂无法定位角色坐标与迷雾状态，仍可查看已解锁关卡。');
+            if (historyError) {
+                this.setSyncState('warn', this.language === 'en' ? 'History is incomplete' : '历史读取不完整');
+                this.showBanner(
+                    `overworld.history 读取不完整（${escapeHtml(historyError)}）。仅统计已进入的关卡，请在保存完成后刷新。`,
+                );
+            } else if (!parsedHistory) {
+                this.setSyncState('warn', this.language === 'en' ? 'Map history is missing' : '缺少地图历史');
+                this.showBanner('缺少 overworld.history，暂无法定位角色或判断新关卡是否可达。仅统计已进入的关卡。');
             } else {
+                this.setSyncState('live', this.formatSyncTime(payload.fetchedAt));
                 this.hideBanner();
             }
 
-            if (fromWatchEvent && this.snapshot) {
+            if (fromWatchEvent && this.snapshot && parsedHistory) {
                 const nextPlayable = this.snapshot.totals.playableNew + this.snapshot.totals.playableVisited;
                 if (prevPlayable !== null && nextPlayable !== prevPlayable) {
                     const diff = nextPlayable - prevPlayable;
@@ -318,18 +379,26 @@ export class App {
                             : `存档已更新：剩余 ${nextPlayable} 个可打关卡`,
                     );
                 } else {
-                    this.showToast('存档已自动同步');
+                    this.showToast(this.language === 'en' ? 'Save synced automatically' : '存档已自动同步');
                 }
             }
         } catch (err) {
-            // Preserve previous good snapshot on transient write/parse failure and retry once
-            this.setSyncState('warn', '同步重试中...');
-            this.showToast('存档正在写入，1 秒后自动重试同步...');
+            if (requestGeneration !== this.loadGeneration || slot !== this.activeSlot) return;
             console.warn('Save sync transient error:', err);
-            this.retryTimer = setTimeout(() => {
-                this.retryTimer = null;
-                if (this.activeSlot === slot) void this.loadSlot(slot, isInitialOrSwitch, false);
-            }, 1000);
+            if (attempt < 3) {
+                this.setSyncState('warn', `同步重试中（${attempt + 1}/3）...`);
+                this.showToast('存档正在写入，1 秒后自动重试同步...');
+                this.retryTimer = setTimeout(() => {
+                    this.retryTimer = null;
+                    if (this.activeSlot === slot && requestGeneration === this.loadGeneration) {
+                        void this.loadSlot(slot, isInitialOrSwitch, false, attempt + 1);
+                    }
+                }, 1000);
+            } else {
+                this.setSyncState('error', this.language === 'en' ? 'Failed to read save' : '存档读取失败');
+                if (!this.snapshot) this.sidebar.clear(this.language === 'en' ? 'Failed to read save. Refresh and try again.' : '存档读取失败，请刷新重试。');
+                this.showToast(err instanceof Error ? err.message : (this.language === 'en' ? 'Failed to read save. Try again later.' : '读取存档失败，请稍后手动重试'));
+            }
         }
     }
 
@@ -338,6 +407,14 @@ export class App {
 
         const nextSnapshot = buildNavSnapshot(this.lastStatus, this.lastHistory, this.spoilerMode);
         this.snapshot = nextSnapshot;
+
+        if (
+            this.selectedLevelIndex !== null &&
+            (!nextSnapshot.levels[this.selectedLevelIndex] ||
+                (this.spoilerMode !== 'full' && !nextSnapshot.levels[this.selectedLevelIndex].visibleOnMap))
+        ) {
+            this.selectedLevelIndex = null;
+        }
 
         if (autoSwitchHeroLayer && nextSnapshot.hero) {
             this.activeLayer = nextSnapshot.hero.layer;
@@ -425,6 +502,9 @@ export class App {
     }
 
     public destroy() {
+        this.destroyed = true;
+        ++this.loadGeneration;
+        ++this.slotListGeneration;
         this.unsubscribeEvents?.();
         if (this.retryTimer) clearTimeout(this.retryTimer);
         if (this.toastTimer) clearTimeout(this.toastTimer);

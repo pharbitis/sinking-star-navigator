@@ -14,7 +14,7 @@ import {
     type RelativeDirection,
 } from './direction.ts';
 
-export type NavLevelStatus = 'playable_new' | 'playable_visited' | 'solved' | 'locked';
+export type NavLevelStatus = 'playable_new' | 'playable_visited' | 'solved' | 'locked' | 'unknown';
 export type SpoilerMode = 'strict' | 'map_revealed' | 'full';
 export type SortMode = 'nearest' | 'area';
 export type StatusFilter = 'playable_all' | 'playable_new' | 'playable_visited';
@@ -84,8 +84,8 @@ export interface FilterOptions {
     query: string;
 }
 
-export function classifyLevelStatus(state: LevelState): NavLevelStatus {
-    if (state === 'unlocked') return 'playable_new';
+export function classifyLevelStatus(state: LevelState, reachKnown = true): NavLevelStatus {
+    if (state === 'unlocked') return reachKnown ? 'playable_new' : 'unknown';
     if (state === 'visited' || state === 'partial') return 'playable_visited';
     if (state === 'solved') return 'solved';
     return 'locked';
@@ -97,7 +97,7 @@ export function isLevelVisibleOnMap(
     spoilerMode: SpoilerMode,
 ): boolean {
     if (spoilerMode === 'full') return true;
-    if (status === 'locked') return false;
+    if (status === 'locked' || status === 'unknown') return false;
     if (spoilerMode === 'map_revealed') return true;
     // strict mode: solved levels are always visible; other levels must be uncovered by fog
     return status === 'solved' || !fogged;
@@ -133,8 +133,11 @@ export function buildNavSnapshot(
     history: History | null,
     spoilerMode: SpoilerMode,
 ): NavSnapshot {
-    const progress = computeProgress(status, history);
-    const fogData = fogFromHistory(history);
+    // A truncated history contains a useful prefix, but cannot safely prove fog or reachability.
+    // Treat it like a missing history until the next complete save is available.
+    const usableHistory = history && !history.error ? history : null;
+    const progress = computeProgress(status, usableHistory);
+    const fogData = fogFromHistory(usableHistory);
     const fog = fogData ?? NO_FOG;
     const hideFog = spoilerMode === 'strict';
 
@@ -142,7 +145,7 @@ export function buildNavSnapshot(
     const mapCorner: [number, number] = [PROG.map.corner[0], PROG.map.corner[1]];
 
     const areas = PROG.areas || [];
-    const pinsOn = activePins(history);
+    const pinsOn = activePins(usableHistory);
     const allPins = new Set(areas.map((a) => a.pin));
     const effectivePins = hideFog ? pinsOn : allPins;
 
@@ -155,8 +158,8 @@ export function buildNavSnapshot(
 
     // Hero position from overworld.history
     let hero: NavHero | null = null;
-    if (history?.hero) {
-        const [hx, hy, hz] = history.hero;
+    if (usableHistory?.hero) {
+        const [hx, hy, hz] = usableHistory.hero;
         const { layer, inFastTravelRoom } = resolveHeroLayer(hz);
         const heroAreaIdx = heroAreaAt([hx, hy, hz], effectivePins);
         const heroAreaName =
@@ -191,7 +194,7 @@ export function buildNavSnapshot(
 
     const levels: NavLevel[] = PROG.levels.map((level, index) => {
         const state = progress.state[index];
-        const navStatus = classifyLevelStatus(state);
+        const navStatus = classifyLevelStatus(state, progress.reachKnown);
         const layer = normalizeLayer(mapLayerOf(level.p[2]));
         const isCurrent = index === currentLevelIndex;
 
@@ -206,24 +209,13 @@ export function buildNavSnapshot(
         }
 
         // Area resolution respecting spoiler mode
-        const exactAreaIdx = levelAreaOf(level, effectivePins);
-        let resolvedAreaName = '未命名区域';
-        let areaRevealed = false;
-
-        if (exactAreaIdx !== null && areas[exactAreaIdx]) {
-            resolvedAreaName = engineAreaName(areas[exactAreaIdx]);
-            areaRevealed = true;
-        } else if (level.area !== undefined && areas[level.area]) {
-            const area = areas[level.area];
-            const canShowFallback = !hideFog || pinsOn.has(area.pin);
-            if (canShowFallback) {
-                const baseName = engineAreaName(area);
-                resolvedAreaName = level.areaNear ? `邻近 · ${baseName}` : baseName;
-                areaRevealed = true;
-            } else {
-                resolvedAreaName = '未探索区域';
-            }
-        }
+        // levelAreaOf may fall back to the level's area even if its pin has never been activated.
+        const areaIdx = levelAreaOf(level, effectivePins);
+        const area = areaIdx !== null ? areas[areaIdx] : undefined;
+        const areaRevealed = Boolean(area && effectivePins.has(area.pin));
+        const resolvedAreaName = area && areaRevealed
+            ? `${level.areaNear && areaIdx === level.area ? '邻近 · ' : ''}${engineAreaName(area)}`
+            : area ? '未探索区域' : '未命名区域';
 
         const countKey = `${layer}:${resolvedAreaName}`;
         const seq = (areaCounters.get(countKey) ?? 0) + 1;
@@ -235,31 +227,24 @@ export function buildNavSnapshot(
         const visibleOnMap = isLevelVisibleOnMap(navStatus, fogged, spoilerMode);
 
         // Count playable levels visible under current spoiler mode
-        const isPlayable = navStatus === 'playable_new' || navStatus === 'playable_visited';
-        const countedVisible = !hideFog || !fogged;
-        if (countedVisible) {
-            if (navStatus === 'playable_new') {
-                totals.playableNew++;
-                playableCountsByLayer[layer]++;
-            } else if (navStatus === 'playable_visited') {
-                totals.playableVisited++;
-                playableCountsByLayer[layer]++;
-            } else if (navStatus === 'solved') {
-                totals.solved++;
-            } else {
-                totals.locked++;
-            }
+        if (visibleOnMap && (navStatus === 'playable_new' || navStatus === 'playable_visited')) {
+            totals[navStatus === 'playable_new' ? 'playableNew' : 'playableVisited']++;
+            playableCountsByLayer[layer]++;
         } else if (navStatus === 'solved') {
             totals.solved++;
-        } else if (!isPlayable) {
+        } else if (navStatus === 'locked') {
             totals.locked++;
         }
 
-        const relative = hero
+        const relative = hero && !hero.inFastTravelRoom
             ? computeRelativeDirection([hero.worldPos[0], hero.worldPos[1]], [level.p[0], level.p[1]], mapSize)
             : null;
-        const sameLayerAsHero = hero ? hero.layer === layer : true;
-        const directionHint = relative ? formatDirectionHint(relative, sameLayerAsHero, layer) : '需要大地图历史记录以计算方位';
+        const sameLayerAsHero = hero && !hero.inFastTravelRoom ? hero.layer === layer : true;
+        const directionHint = relative
+            ? formatDirectionHint(relative, sameLayerAsHero, layer)
+            : hero?.inFastTravelRoom
+              ? '离开传送大厅后恢复方位指引'
+              : '需要大地图历史记录以计算方位';
 
         return {
             index,
@@ -290,7 +275,7 @@ export function buildNavSnapshot(
     (PROG.teleporters || []).forEach((pad, index) => {
         const layerKey = resolveOverworldLayer(pad.l);
         if (!layerKey) return;
-        const padFogged = fogData ? fog.at(layerKey, pad.p[0], pad.p[1], pad.p[2]) : false;
+        const padFogged = fog.at(layerKey, pad.p[0], pad.p[1], pad.p[2]);
         const tState = progress.tst[index];
         const active = Boolean(tState && tState.en && tState.disc);
         teleporters.push({
@@ -303,13 +288,13 @@ export function buildNavSnapshot(
     });
 
     const fogRectsByLayer: Record<LayerKey, FogRect[]> = {
-        ground: fogData ? fog.rects('ground') : [],
-        sky: fogData ? fog.rects('sky') : [],
-        underworld: fogData ? fog.rects('underworld') : [],
+        ground: hideFog ? fog.rects('ground') : [],
+        sky: hideFog ? fog.rects('sky') : [],
+        underworld: hideFog ? fog.rects('underworld') : [],
     };
 
     return {
-        hasHistory: Boolean(history),
+        hasHistory: Boolean(usableHistory),
         hero,
         currentLevelName,
         currentLevelIndex,
@@ -337,8 +322,7 @@ export function filterAndSortPlayableLevels(
             return false;
         }
 
-        // Strict spoiler boundary: never show or match fogged levels
-        if (options.spoilerMode === 'strict' && level.fogged) return false;
+        if (!isLevelVisibleOnMap(level.status, level.fogged, options.spoilerMode)) return false;
 
         if (options.layerScope === 'current' && level.layer !== options.activeLayer) return false;
 
